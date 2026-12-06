@@ -1,5 +1,10 @@
 import { prisma } from "@/lib/prisma";
 import { notFound, requireUserId, unauthorized } from "@/lib/api";
+import {
+  decodeStudyMaterialFile,
+  isAllowedStudyMaterialType,
+  sniffStudyMaterialType,
+} from "@/lib/study-material-files";
 
 export const runtime = "nodejs";
 
@@ -7,33 +12,17 @@ type RouteContext = { params: Promise<{ id: string }> };
 
 const CHUNK_SIZE = 256 * 1024;
 
-/** Files are stored as data URLs; older rows may hold bare base64. */
-function decodeFile(
-  stored: string,
-  fallbackType: string,
-): { bytes: Uint8Array; mime: string } | null {
-  let mime = fallbackType || "application/octet-stream";
-  let base64 = stored;
+/**
+ * Anything that is not opened in a browser tab is downloaded instead. That
+ * keeps an unexpected upload from ever executing on our origin.
+ */
+const FILE_CSP =
+  "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox";
 
-  if (stored.startsWith("data:")) {
-    const comma = stored.indexOf(",");
-    if (comma === -1) return null;
-    const header = stored.slice(5, comma);
-    base64 = stored.slice(comma + 1);
-    const [type, ...params] = header.split(";");
-    if (type) mime = type;
-    if (!params.includes("base64")) return null;
-  }
-
-  const bytes = Buffer.from(base64, "base64");
-  if (bytes.length === 0) return null;
-  return { bytes, mime };
-}
-
-function contentDisposition(title: string) {
+function contentDisposition(title: string, mode: "inline" | "attachment") {
   const safe = title.replace(/[^\w.\- ]+/g, "_").trim() || "material";
   const ascii = safe.replace(/[^\x20-\x7e]+/g, "_");
-  return `inline; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(safe)}`;
+  return `${mode}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(safe)}`;
 }
 
 function streamOf(bytes: Uint8Array) {
@@ -69,18 +58,29 @@ export async function GET(request: Request, { params }: RouteContext) {
     return notFound();
   }
 
-  const decoded = decodeFile(row.fileData, row.fileType);
+  const decoded = decodeStudyMaterialFile(row.fileData, row.fileType);
   if (!decoded) return notFound();
 
-  const { bytes, mime } = decoded;
+  const { bytes } = decoded;
+  // The stored MIME type is not trusted: it must be on the allowlist and the
+  // real bytes must agree with it. Older rows may hold anything.
+  const declared = decoded.mime.toLowerCase();
+  const sniffed = sniffStudyMaterialType(bytes);
+  const trusted =
+    isAllowedStudyMaterialType(declared) && sniffed === declared;
+  const mime = trusted ? declared : "application/octet-stream";
+  const mode: "inline" | "attachment" =
+    trusted && declared !== "text/plain" ? "inline" : "attachment";
+
   const total = bytes.length;
   const etag = `"${id}-${total}"`;
 
   const headers = new Headers({
     "Content-Type": mime,
-    "Content-Disposition": contentDisposition(row.title),
+    "Content-Disposition": contentDisposition(row.title, mode),
     "Accept-Ranges": "bytes",
     "Cache-Control": "private, max-age=3600",
+    "Content-Security-Policy": FILE_CSP,
     ETag: etag,
     "X-Content-Type-Options": "nosniff",
   });

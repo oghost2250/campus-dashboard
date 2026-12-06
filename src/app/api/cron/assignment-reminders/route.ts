@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { env, isPushConfigured } from "@/lib/env";
+import { isCronAuthorized } from "@/lib/cron-auth";
 import { isExpiredSubscription, sendClassAlarm } from "@/lib/push";
 import { prisma } from "@/lib/prisma";
 import { forEachConcurrent } from "@/lib/concurrency";
@@ -8,16 +9,28 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 function isAuthorized(request: Request) {
-  return Boolean(env.CRON_SECRET) &&
-    request.headers.get("authorization") === `Bearer ${env.CRON_SECRET}`;
+  return isCronAuthorized(request);
 }
 
 export async function GET(request: Request) {
   if (!isAuthorized(request)) {
     return NextResponse.json({ error: "UNAUTHORIZED" }, { status: 401 });
   }
+
+  // Prune the anonymous auth throttling ledger once a day. Failures here must
+  // never stop reminders from being sent.
+  const prunedAttempts = await prisma.loginAttempt
+    .deleteMany({
+      where: { createdAt: { lt: new Date(Date.now() - 24 * 60 * 60 * 1000) } },
+    })
+    .then((result) => result.count)
+    .catch(() => 0);
+
   if (!isPushConfigured) {
-    return NextResponse.json({ error: "PUSH_NOT_CONFIGURED" }, { status: 503 });
+    return NextResponse.json({
+      error: "PUSH_NOT_CONFIGURED",
+      prunedLoginAttempts: prunedAttempts,
+    }, { status: 503 });
   }
 
   const now = new Date();
@@ -112,5 +125,6 @@ export async function GET(request: Request) {
     failed,
     pruned,
     skipped,
+    prunedLoginAttempts: prunedAttempts,
   });
 }

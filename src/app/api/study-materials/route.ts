@@ -4,15 +4,25 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
   badRequest,
+  conflict,
   invalid,
   readJson,
   requireUserId,
   unauthorized,
 } from "@/lib/api";
+import {
+  dataUrlMime,
+  decodeStudyMaterialFile,
+  isDataUrlBase64,
+  sniffStudyMaterialType,
+} from "@/lib/study-material-files";
 import { studyMaterialCreateSchema } from "@/lib/validations/study-materials";
 import type { StudyMaterialDTO } from "@/lib/types";
 
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
+const MAX_UPLOADS_PER_DAY = 30;
+const MAX_MATERIALS_TOTAL = 100;
+const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Materials are listed without their bytes. The base64 payload can be several
@@ -91,6 +101,43 @@ export async function POST(request: Request) {
   // Rough size guard on the base64 payload.
   if (input.fileData.length > MAX_FILE_BYTES * 1.4) {
     return badRequest("FILE_TOO_LARGE");
+  }
+
+  // The declared MIME type is attacker controlled: verify the data URL header,
+  // that the payload really is base64, and that the bytes match the type.
+  const headerMime = dataUrlMime(input.fileData);
+  if (!headerMime || !isDataUrlBase64(input.fileData)) {
+    return badRequest("INVALID_FILE_DATA");
+  }
+  if (headerMime !== input.fileType) {
+    return badRequest("FILE_TYPE_MISMATCH");
+  }
+
+  const decoded = decodeStudyMaterialFile(input.fileData, input.fileType);
+  if (!decoded) return badRequest("INVALID_FILE_DATA");
+
+  const sniffed = sniffStudyMaterialType(decoded.bytes);
+  if (!sniffed || sniffed !== input.fileType) {
+    return badRequest("FILE_TYPE_MISMATCH");
+  }
+
+  // Per-user caps live in the database: the in-memory limiter cannot see
+  // requests handled by other Vercel instances.
+  const [uploadsToday, totalMaterials] = await prisma.$transaction([
+    prisma.studyMaterial.count({
+      where: { userId, createdAt: { gte: new Date(Date.now() - ONE_DAY_MS) } },
+    }),
+    prisma.studyMaterial.count({ where: { userId } }),
+  ]);
+
+  if (totalMaterials >= MAX_MATERIALS_TOTAL) {
+    return conflict("MATERIAL_LIMIT_REACHED");
+  }
+  if (uploadsToday >= MAX_UPLOADS_PER_DAY) {
+    return NextResponse.json(
+      { error: "UPLOAD_LIMIT_REACHED" },
+      { status: 429 },
+    );
   }
 
   const user = await prisma.user.findUnique({

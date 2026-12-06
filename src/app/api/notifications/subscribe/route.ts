@@ -13,10 +13,26 @@ export async function POST(request: Request) {
 
   const { endpoint, keys, userAgent } = parsed.data;
 
+  // A browser endpoint identifies one device, not one account. If the row is
+  // already owned by somebody else (shared computer, account switch), it must
+  // not be silently reassigned: that would hand this user's notifications to
+  // the other account's device. Drop the stale row and start a fresh one.
+  const existing = await prisma.pushSubscription.findUnique({
+    where: { endpoint },
+    select: { id: true, userId: true },
+  });
+
+  if (existing && existing.userId !== userId) {
+    await prisma.pushSubscription
+      .deleteMany({ where: { id: existing.id, userId: existing.userId } })
+      .catch(() => undefined);
+  }
+
   const subscription = await prisma.pushSubscription.upsert({
     where: { endpoint },
     update: {
-      userId,
+      // update only ever runs for the same user's row; the foreign row above
+      // was removed, so this branch creates a new subscription instead.
       p256dh: keys.p256dh,
       auth: keys.auth,
       userAgent: userAgent ?? null,
@@ -32,23 +48,4 @@ export async function POST(request: Request) {
   });
 
   return NextResponse.json({ subscribed: true, id: subscription.id });
-}
-
-export async function DELETE(request: Request) {
-  const userId = await requireUserId();
-  if (!userId) return unauthorized();
-
-  const queryEndpoint = new URL(request.url).searchParams.get("endpoint");
-  let endpoint = queryEndpoint;
-
-  if (!endpoint) {
-    const body = (await readJson(request)) as { endpoint?: unknown } | null;
-    if (typeof body?.endpoint === "string") endpoint = body.endpoint;
-  }
-
-  const removed = endpoint
-    ? await prisma.pushSubscription.deleteMany({ where: { endpoint, userId } })
-    : await prisma.pushSubscription.deleteMany({ where: { userId } });
-
-  return NextResponse.json({ removed: removed.count });
 }

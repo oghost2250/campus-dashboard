@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import {
   forbidden,
   invalid,
+  isAdminUser,
   notFound,
   readJson,
   requireUserId,
@@ -20,22 +21,19 @@ export async function PATCH(request: Request, { params }: RouteContext) {
   if (!userId) return unauthorized();
 
   const { id } = await params;
-  const row = await prisma.studyMaterial.findUnique({
-    where: { id },
-    select: { id: true, userId: true },
-  });
-  if (!row) return notFound();
-  if (row.userId !== userId) return forbidden();
 
   const parsed = privacySchema.safeParse(await readJson(request));
   if (!parsed.success) return invalid(parsed.error);
 
-  const updated = await prisma.studyMaterial.update({
-    where: { id },
+  // Owner-only, and the ownership check is part of the write itself.
+  const updated = await prisma.studyMaterial.updateMany({
+    where: { id, userId },
     data: { privacy: parsed.data.privacy },
   });
 
-  return NextResponse.json({ ok: true, privacy: updated.privacy });
+  if (updated.count === 0) return notFound();
+
+  return NextResponse.json({ ok: true, privacy: parsed.data.privacy });
 }
 
 export async function DELETE(_request: Request, { params }: RouteContext) {
@@ -43,22 +41,21 @@ export async function DELETE(_request: Request, { params }: RouteContext) {
   if (!userId) return unauthorized();
 
   const { id } = await params;
-  const row = await prisma.studyMaterial.findUnique({
-    where: { id },
-    select: { id: true, userId: true },
+  const admin = await isAdminUser(userId);
+
+  // The ownership check runs inside the delete for non-admins, so a concurrent
+  // transfer cannot slip between the check and the write.
+  const deleted = await prisma.studyMaterial.deleteMany({
+    where: admin ? { id } : { id, userId },
   });
-  if (!row) return notFound();
 
-  const isAdmin = await (async () => {
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-      select: { role: true, status: true },
-    });
-    return Boolean(user && user.status === "ACTIVE" && user.role !== "USER");
-  })();
+  if (deleted.count === 0) {
+    if (!admin) {
+      const exists = await prisma.studyMaterial.count({ where: { id } });
+      if (exists > 0) return forbidden();
+    }
+    return notFound();
+  }
 
-  if (row.userId !== userId && !isAdmin) return forbidden();
-
-  await prisma.studyMaterial.delete({ where: { id } });
   return NextResponse.json({ ok: true });
 }

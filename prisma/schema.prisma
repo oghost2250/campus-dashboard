@@ -477,3 +477,16 @@ model StudyMaterial {
   @@index([userId])
   @@map("study_materials")
 }
+
+/// Throttling ledger for anonymous auth endpoints: failed logins by email and
+/// IP, and registration attempts by IP. Rows are pruned daily by the
+/// assignment-reminders cron.
+model LoginAttempt {
+  id String @id @default(cuid())
+  /// Namespaced key, e.g. "email:someone@example.com" or "ip:203.0.113.7".
+  key       String
+  createdAt DateTime @default(now())
+
+  @@index([key, createdAt])
+  @@map("login_attempts")
+}

@@ -5,26 +5,18 @@ import { prisma } from "@/lib/prisma";
 export const dynamic = "force-dynamic";
 
 /**
- * Readiness probe for uptime monitors and load tests.
+ * Readiness probe for uptime monitors.
  *
- * Returns 200 only when the application can reach Postgres, plus the query
- * latency so slow-query regressions show up before students notice them.
+ * Returns 200 only when the application can reach Postgres. The public payload
+ * deliberately exposes nothing beyond status and database state: uptime and
+ * query latency are useful internals, not information for anonymous callers.
  */
 export async function GET() {
-  const startedAt = Date.now();
-
   try {
     await prisma.$queryRaw`SELECT 1`;
-    const latencyMs = Date.now() - startedAt;
 
     return NextResponse.json(
-      {
-        status: "ok",
-        database: "up",
-        latencyMs,
-        uptimeSeconds: Math.round(process.uptime()),
-        timestamp: new Date().toISOString(),
-      },
+      { status: "ok", database: "up" },
       {
         status: 200,
         headers: { "Cache-Control": "no-store" },
@@ -34,12 +26,7 @@ export async function GET() {
     console.error("[health] database check failed:", error);
 
     return NextResponse.json(
-      {
-        status: "degraded",
-        database: "down",
-        latencyMs: Date.now() - startedAt,
-        timestamp: new Date().toISOString(),
-      },
+      { status: "degraded", database: "down" },
       {
         status: 503,
         headers: { "Cache-Control": "no-store" },

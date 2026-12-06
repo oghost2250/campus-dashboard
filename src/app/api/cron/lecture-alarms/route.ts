@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { env } from "@/lib/env";
+import { isCronAuthorized } from "@/lib/cron-auth";
 import { isExpiredSubscription, isPushConfigured, sendClassAlarm } from "@/lib/push";
 import { prisma } from "@/lib/prisma";
 import { toMinutes } from "@/lib/time";
@@ -37,8 +38,7 @@ function zonedTarget(timeZone: string, date: Date): ZonedTarget {
 }
 
 function isAuthorized(request: Request): boolean {
-  if (!env.CRON_SECRET) return process.env.NODE_ENV !== "production";
-  return request.headers.get("authorization") === `Bearer ${env.CRON_SECRET}`;
+  return isCronAuthorized(request);
 }
 
 export async function GET(request: Request) {
