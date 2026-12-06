@@ -2,7 +2,10 @@ import { NextResponse } from "next/server";
 
 import { prisma } from "@/lib/prisma";
 import { requireUserId, unauthorized } from "@/lib/api";
+import { moodleBaseOrDefault } from "@/lib/moodle";
 import { FIRST_YEAR_SUBJECTS } from "@/lib/subjects";
+
+const MOODLE_TIMEOUT_MS = 10_000;
 
 type MoodleAssignment = {
   id: number | string;
@@ -20,7 +23,9 @@ async function fetchFromMoodle(userId: string) {
   const user = await prisma.user.findUnique({ where: { id: userId } });
   if (!user?.moodleToken) return null;
 
-  const baseUrl = user.moodleUrl ?? "https://moodle.zewailcity.edu.eg";
+  // A stored URL that is not the campus host is ignored rather than fetched,
+  // so an old or tampered value cannot redirect the token elsewhere.
+  const baseUrl = moodleBaseOrDefault(user.moodleUrl);
   const token = user.moodleToken;
 
   try {
@@ -29,7 +34,12 @@ async function fetchFromMoodle(userId: string) {
     url.searchParams.set("wsfunction", "mod_assign_get_assignments");
     url.searchParams.set("moodlewsrestformat", "json");
 
-    const response = await fetch(url.toString());
+    const response = await fetch(url.toString(), {
+      redirect: "error",
+      signal: AbortSignal.timeout(MOODLE_TIMEOUT_MS),
+    });
+    if (!response.ok) return null;
+
     const data = await response.json().catch(() => null);
     const courses = (data?.courses ?? []) as MoodleCourse[];
 

@@ -11,6 +11,17 @@ import {
 
 const MAX_PAGES = 25;
 
+/** Old rows may still hold a `javascript:` link; never render those. */
+function isSafeWebUrl(value: string | null | undefined): boolean {
+  if (!value) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 type Assignment = {
   id: string;
   title: string;
@@ -18,7 +29,7 @@ type Assignment = {
   dueDate: string; // ISO date
   moodleUrl: string | null;
   createdById: string | null;
-  createdBy: { name: string | null; email: string | null } | null;
+  createdBy: { name: string | null } | null;
   createdAt: string;
   canDelete: boolean;
 };
@@ -511,7 +522,7 @@ export function CourseAssignments() {
                     </p>
                     {assignment.createdBy && (
                       <p className="truncate text-[10px] text-gray-500">
-                        Added by {assignment.createdBy.name ?? assignment.createdBy.email}
+                        Added by {assignment.createdBy.name ?? "A classmate"}
                       </p>
                     )}
                   </div>
@@ -538,9 +549,9 @@ export function CourseAssignments() {
                   Due {formatDate(assignment.dueDate)}
                 </div>
 
-                {assignment.moodleUrl ? (
+                {isSafeWebUrl(assignment.moodleUrl) ? (
                   <a
-                    href={assignment.moodleUrl}
+                    href={assignment.moodleUrl ?? undefined}
                     target="_blank"
                     rel="noreferrer noopener"
                     className="inline-flex items-center gap-1 rounded-lg border border-zinc-700 bg-zinc-800 px-2.5 py-1.5 text-[10px] text-gray-300 transition-colors hover:bg-zinc-700 hover:text-white"
@@ -872,9 +883,9 @@ export function CourseAssignments() {
                   Download PDF
                 </a>
               )}
-              {activeAssignment.moodleUrl && (
+              {isSafeWebUrl(activeAssignment.moodleUrl) && (
                 <a
-                  href={activeAssignment.moodleUrl}
+                  href={activeAssignment.moodleUrl ?? undefined}
                   target="_blank"
                   rel="noreferrer noopener"
                   className="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/30 bg-sky-400/10 px-3 py-2 text-xs font-medium text-sky-200 transition-colors hover:bg-sky-400/20"

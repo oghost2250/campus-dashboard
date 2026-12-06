@@ -19,12 +19,34 @@ const MAX_CREATES_PER_DAY = 50;
 const MAX_CREATES_PER_WINDOW = 10;
 const CREATE_WINDOW_MS = 10 * 60 * 1000;
 
+/**
+ * `z.string().url()` accepts any scheme, including `javascript:`, which becomes
+ * stored XSS the moment it is rendered as a link. Only real web links pass.
+ */
+const webUrlSchema = z
+  .string()
+  .trim()
+  .max(2000)
+  .refine(
+    (value) => {
+      try {
+        const url = new URL(value);
+        return url.protocol === "http:" || url.protocol === "https:";
+      } catch {
+        return false;
+      }
+    },
+    { message: "Enter a valid link starting with http:// or https://." },
+  );
+
 const assignmentInputSchema = z.object({
   title: z.string().trim().min(1).max(200),
   course: z.string().trim().min(1).max(120).optional(),
   courseCode: z.string().trim().min(1).max(120).optional(),
   dueDate: z.string().trim().min(1),
-  moodleUrl: z.union([z.string().trim().url(), z.literal(""), z.null()]).optional(),
+  moodleUrl: z
+    .union([webUrlSchema, z.literal(""), z.null()])
+    .optional(),
 });
 
 const assignmentSelect = {
@@ -34,12 +56,14 @@ const assignmentSelect = {
   dueDate: true,
   moodleUrl: true,
   createdById: true,
-  createdBy: { select: { name: true, email: true } },
+  // Never expose the creator's email to the whole cohort.
+  createdBy: { select: { name: true } },
   createdAt: true,
 } as const;
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : "Unexpected error";
+function requestFailed(error: unknown) {
+  console.error("[assignments]", error);
+  return NextResponse.json({ error: "REQUEST_FAILED" }, { status: 500 });
 }
 
 /**
@@ -96,7 +120,7 @@ export async function GET(request: Request) {
       },
     );
   } catch (error) {
-    return NextResponse.json({ error: errorMessage(error) }, { status: 400 });
+    return requestFailed(error);
   }
 }
 
@@ -171,7 +195,7 @@ export async function POST(request: Request) {
       { status: 201 },
     );
   } catch (error) {
-    return NextResponse.json({ error: errorMessage(error) }, { status: 400 });
+    return requestFailed(error);
   }
 }
 
@@ -190,27 +214,28 @@ export async function DELETE(request: Request) {
       );
     }
 
-    const assignment = await prisma.assignment.findUnique({ where: { id } });
-    if (!assignment) {
-      return NextResponse.json(
-        { error: "Assignment not found." },
-        { status: 404 },
-      );
-    }
+    const admin = await isAdminUser(userId);
 
-    const allowed =
-      assignment.createdById === userId || (await isAdminUser(userId));
-    if (!allowed) {
-      return NextResponse.json(
-        { error: "You cannot delete this assignment." },
-        { status: 403 },
-      );
-    }
+    // The permission check is part of the delete: no read-then-write window.
+    const deleted = await prisma.assignment.deleteMany({
+      where: admin ? { id } : { id, createdById: userId },
+    });
 
-    await prisma.assignment.delete({ where: { id } });
+    if (deleted.count === 0) {
+      const exists = await prisma.assignment.count({ where: { id } });
+      return exists
+        ? NextResponse.json(
+            { error: "You cannot delete this assignment." },
+            { status: 403 },
+          )
+        : NextResponse.json(
+            { error: "Assignment not found." },
+            { status: 404 },
+          );
+    }
 
     return NextResponse.json({ ok: true });
   } catch (error) {
-    return NextResponse.json({ error: errorMessage(error) }, { status: 400 });
+    return requestFailed(error);
   }
 }

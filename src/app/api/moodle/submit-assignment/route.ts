@@ -3,6 +3,11 @@ import { z } from "zod";
 
 import { prisma } from "@/lib/prisma";
 import { readJson, requireUserId, unauthorized } from "@/lib/api";
+import {
+  DEFAULT_MOODLE_BASE,
+  moodleBaseOrDefault,
+  resolveMoodleBase,
+} from "@/lib/moodle";
 import { rateLimit, tooManyRequests } from "@/lib/rate-limit";
 
 /**
@@ -62,7 +67,9 @@ export async function POST(request: Request) {
       select: { moodleToken: true, moodleUrl: true },
     });
 
-    const moodleUrl = profile?.moodleUrl ?? process.env.MOODLE_URL;
+    const moodleUrl = profile?.moodleUrl
+      ? moodleBaseOrDefault(profile.moodleUrl)
+      : resolveMoodleBase(process.env.MOODLE_URL) ?? DEFAULT_MOODLE_BASE;
     const moodleToken = profile?.moodleToken ?? process.env.MOODLE_TOKEN;
 
     let moodleStatus: "simulated" | "submitted" = "simulated";
@@ -89,6 +96,7 @@ export async function POST(request: Request) {
             filename: `${title}.pdf`,
             filecontent: pdfBase64,
           }),
+          redirect: "error",
           signal,
         });
         const uploadResult = (await uploadResponse.json().catch(() => null)) as
@@ -115,6 +123,7 @@ export async function POST(request: Request) {
           method: "POST",
           headers: { "Content-Type": "application/x-www-form-urlencoded" },
           body: encodeForm(saveBody),
+          redirect: "error",
           signal,
         });
 
@@ -128,6 +137,7 @@ export async function POST(request: Request) {
             assignmentid: moodleAssignmentId,
             acceptsubmissionstatement: "1",
           }),
+          redirect: "error",
           signal,
         });
 

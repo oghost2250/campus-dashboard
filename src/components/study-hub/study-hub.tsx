@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Camera, FileText, Globe, Image as ImageIcon, Lock, Plus, Trash2, X } from "lucide-react";
 
 import { FIRST_YEAR_SUBJECTS } from "@/lib/subjects";
-import { downscaleImage, loadPersisted, savePersisted } from "@/lib/browser-store";
+import { dataUrlMimeType, downscaleImage, loadPersisted, savePersisted } from "@/lib/browser-store";
 import type { StudyMaterialDTO } from "@/lib/types";
 
 type Privacy = "private" | "public";
@@ -244,7 +244,10 @@ for (const raw of parsed) {
       const raw = reader.result as string;
       const data = file.type.startsWith("image/") ? await downscaleImage(raw) : raw;
       setFileData(data);
-      setFileType(file.type || "application/octet-stream");
+      // Re-encoding to JPEG changes the real type; store what the data URL says.
+      setFileType(
+        dataUrlMimeType(data) ?? file.type ?? "application/octet-stream",
+      );
       setError(null);
     };
     reader.onerror = () => setError("Could not read the file.");

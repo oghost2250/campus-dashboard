@@ -7,7 +7,7 @@ import { z } from "zod";
  */
 const envSchema = z.object({
   DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
-  AUTH_SECRET: z.string().min(16, "AUTH_SECRET must be at least 16 characters"),
+  AUTH_SECRET: z.string().min(32, "AUTH_SECRET must be at least 32 characters"),
   AUTH_URL: z
     .string()
     .min(1)
@@ -39,6 +39,16 @@ const envSchema = z.object({
   CRON_SECRET: z.string().optional(),
   /** IANA zone used to read schedule days/times (stored as local wall time). */
   APP_TIME_ZONE: z.string().min(1).default("Africa/Cairo"),
+}).superRefine((value, ctx) => {
+  // Without a cron secret the reminder endpoints would be open to anyone who
+  // knows the URL, so production must not boot without one.
+  if (process.env.NODE_ENV === "production" && !value.CRON_SECRET?.trim()) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["CRON_SECRET"],
+      message: "CRON_SECRET is required in production",
+    });
+  }
 });
 
 const parsed = envSchema.safeParse(process.env);

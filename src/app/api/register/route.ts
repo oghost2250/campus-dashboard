@@ -1,4 +1,4 @@
-import { after, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { Prisma } from "@prisma/client";
 
@@ -8,12 +8,30 @@ import { registerSchema } from "@/lib/validations/auth";
 import { FIRST_YEAR_SUBJECTS } from "@/lib/subjects";
 import { clientIp, rateLimit, tooManyRequests } from "@/lib/rate-limit";
 
-const MOODLE_HANDSHAKE_TIMEOUT_MS = 8_000;
+const REGISTER_WINDOW_MS = 10 * 60 * 1000;
+// Campus Wi-Fi hides many students behind one address; 20 per 10 minutes still
+// stops scripted floods without blocking a shared connection.
+const MAX_REGISTRATIONS_PER_IP = 20;
 
 export async function POST(request: Request) {
+  const ip = clientIp(request);
+
   // Signup is anonymous, so throttle by IP to stop scripted account floods.
-  const burst = rateLimit(`register:${clientIp(request)}`, 5, 10 * 60 * 1000);
+  // The in-memory limiter is a cheap first pass; the database ledger is what
+  // actually holds across serverless instances.
+  const burst = rateLimit(`register:${ip}`, MAX_REGISTRATIONS_PER_IP, REGISTER_WINDOW_MS);
   if (!burst.ok) return tooManyRequests(burst.retryAfter);
+
+  const registerKey = `register:${ip}`;
+  const recentRegistrations = await prisma.loginAttempt.count({
+    where: {
+      key: registerKey,
+      createdAt: { gte: new Date(Date.now() - REGISTER_WINDOW_MS) },
+    },
+  });
+  if (recentRegistrations >= MAX_REGISTRATIONS_PER_IP) {
+    return tooManyRequests(REGISTER_WINDOW_MS / 1000);
+  }
 
   let payload: unknown;
   try {
@@ -36,6 +54,12 @@ export async function POST(request: Request) {
       { status: 422 },
     );
   }
+
+  // Only a well-formed attempt consumes the budget. Malformed JSON, wrong
+  // shape or a bad password should not lock the shared campus IP out.
+  await prisma.loginAttempt
+    .create({ data: { key: registerKey } })
+    .catch(() => undefined);
 
   const { name, email, password } = parsed.data;
   // Optional campus allowlist: when ALLOWED_EMAIL_DOMAIN is set, only that
@@ -70,33 +94,6 @@ export async function POST(request: Request) {
       });
 
       return created;
-    });
-
-    // Keep the signup response independent of Moodle latency. Next.js completes
-    // this best-effort integration after it has returned the response.
-    after(async () => {
-      const moodleUrl = "https://moodle.zewailcity.edu.eg";
-      try {
-        const tokenResponse = await fetch(`${moodleUrl}/login/token.php`, {
-          method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: new URLSearchParams({
-            username: email,
-            password,
-            service: "moodle_mobile_app",
-          }).toString(),
-          signal: AbortSignal.timeout(MOODLE_HANDSHAKE_TIMEOUT_MS),
-        });
-        const tokenData = await tokenResponse.json().catch(() => null);
-        if (tokenData?.token) {
-          await prisma.user.update({
-            where: { id: user.id },
-            data: { moodleToken: tokenData.token, moodleUrl },
-          });
-        }
-      } catch {
-        // Moodle may be unavailable or credentials invalid; signup still succeeds.
-      }
     });
 
     return NextResponse.json({ user }, { status: 201 });

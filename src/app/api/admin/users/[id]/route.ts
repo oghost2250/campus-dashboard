@@ -17,8 +17,10 @@ import { adminUpdateUserSchema } from "@/lib/validations/admin";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
-async function otherActiveAdmins(targetId: string) {
-  return prisma.user.count({
+type TxClient = Prisma.TransactionClient;
+
+async function otherActiveAdmins(tx: TxClient, targetId: string) {
+  return tx.user.count({
     where: {
       id: { not: targetId },
       role: { in: ["ADMIN", "SUPER_ADMIN"] },
@@ -27,8 +29,8 @@ async function otherActiveAdmins(targetId: string) {
   });
 }
 
-async function otherActiveSuperAdmins(targetId: string) {
-  return prisma.user.count({
+async function otherActiveSuperAdmins(tx: TxClient, targetId: string) {
+  return tx.user.count({
     where: {
       id: { not: targetId },
       role: "SUPER_ADMIN",
@@ -109,24 +111,6 @@ export async function PATCH(request: Request, { params }: RouteContext) {
     }
   }
 
-  const losesAdmin =
-    hasRole(target.role, "ADMIN") &&
-    target.status === "ACTIVE" &&
-    (!hasRole(nextRole, "ADMIN") || nextStatus !== "ACTIVE");
-
-  if (losesAdmin && (await otherActiveAdmins(target.id)) === 0) {
-    return forbidden("LAST_ADMIN");
-  }
-
-  const losesSuper =
-    target.role === "SUPER_ADMIN" &&
-    target.status === "ACTIVE" &&
-    (nextRole !== "SUPER_ADMIN" || nextStatus !== "ACTIVE");
-
-  if (losesSuper && (await otherActiveSuperAdmins(target.id)) === 0) {
-    return forbidden("LAST_SUPER_ADMIN");
-  }
-
   const data: Prisma.UserUpdateInput = {
     ...(parsed.data.name !== undefined ? { name: parsed.data.name } : {}),
     ...(parsed.data.role !== undefined ? { role: parsed.data.role } : {}),
@@ -141,11 +125,47 @@ export async function PATCH(request: Request, { params }: RouteContext) {
   }
 
   try {
-    const user = await prisma.user.update({
-      where: { id },
-      data,
-      select: adminUserSelect,
-    });
+    // The last-admin guard and the update share one serializable transaction.
+    // Two admins demoting each other at the same instant therefore serialize:
+    // the second transaction re-counts committed state and aborts instead of
+    // leaving the site with no active admin.
+    const result = await prisma.$transaction(
+      async (tx) => {
+        const current = await tx.user.findUnique({
+          where: { id },
+          select: { role: true, status: true },
+        });
+        if (!current) return { kind: "missing" as const };
+
+        const losesAdmin =
+          hasRole(current.role, "ADMIN") &&
+          current.status === "ACTIVE" &&
+          (!hasRole(nextRole, "ADMIN") || nextStatus !== "ACTIVE");
+        if (losesAdmin && (await otherActiveAdmins(tx, id)) === 0) {
+          return { kind: "lastAdmin" as const };
+        }
+
+        const losesSuper =
+          current.role === "SUPER_ADMIN" &&
+          current.status === "ACTIVE" &&
+          (nextRole !== "SUPER_ADMIN" || nextStatus !== "ACTIVE");
+        if (losesSuper && (await otherActiveSuperAdmins(tx, id)) === 0) {
+          return { kind: "lastSuper" as const };
+        }
+
+        const updated = await tx.user.update({
+          where: { id },
+          data,
+          select: adminUserSelect,
+        });
+        return { kind: "ok" as const, user: updated };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+
+    if (result.kind === "missing") return notFound();
+    if (result.kind === "lastAdmin") return forbidden("LAST_ADMIN");
+    if (result.kind === "lastSuper") return forbidden("LAST_SUPER_ADMIN");
 
     invalidateUserStatus(id);
 
@@ -160,13 +180,21 @@ export async function PATCH(request: Request, { params }: RouteContext) {
       },
     });
 
-    return NextResponse.json({ user: adminUserDTO(user) });
+    return NextResponse.json({ user: adminUserDTO(result.user) });
   } catch (error) {
     if (
       error instanceof Prisma.PrismaClientKnownRequestError &&
       error.code === "P2025"
     ) {
       return notFound();
+    }
+
+    // Serializable transactions may be retried by the caller.
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === "P2034"
+    ) {
+      return NextResponse.json({ error: "CONFLICT_RETRY" }, { status: 409 });
     }
 
     console.error("[admin:update-user]", error);
@@ -193,23 +221,42 @@ export async function DELETE(_request: Request, { params }: RouteContext) {
     return forbidden("PROTECTED_ACCOUNT");
   }
 
-  const losesAdmin =
-    hasRole(target.role, "ADMIN") && target.status === "ACTIVE";
-
-  if (losesAdmin && (await otherActiveAdmins(target.id)) === 0) {
-    return forbidden("LAST_ADMIN");
-  }
-
-  if (
-    target.role === "SUPER_ADMIN" &&
-    target.status === "ACTIVE" &&
-    (await otherActiveSuperAdmins(target.id)) === 0
-  ) {
-    return forbidden("LAST_SUPER_ADMIN");
-  }
-
   try {
-    await prisma.user.delete({ where: { id } });
+    // Same serializable guard as PATCH: the counts and the delete see one
+    // snapshot, so two admins deleting each other at once cannot remove the
+    // last active admin.
+    const result = await prisma.$transaction(
+      async (tx) => {
+        const current = await tx.user.findUnique({
+          where: { id },
+          select: { role: true, status: true },
+        });
+        if (!current) return { kind: "missing" as const };
+
+        const losesAdminNow =
+          hasRole(current.role, "ADMIN") && current.status === "ACTIVE";
+        if (losesAdminNow && (await otherActiveAdmins(tx, id)) === 0) {
+          return { kind: "lastAdmin" as const };
+        }
+
+        if (
+          current.role === "SUPER_ADMIN" &&
+          current.status === "ACTIVE" &&
+          (await otherActiveSuperAdmins(tx, id)) === 0
+        ) {
+          return { kind: "lastSuper" as const };
+        }
+
+        await tx.user.delete({ where: { id } });
+        return { kind: "ok" as const };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+
+    if (result.kind === "missing") return notFound();
+    if (result.kind === "lastAdmin") return forbidden("LAST_ADMIN");
+    if (result.kind === "lastSuper") return forbidden("LAST_SUPER_ADMIN");
+
     invalidateUserStatus(id);
 
     await recordAudit({
@@ -230,6 +277,14 @@ export async function DELETE(_request: Request, { params }: RouteContext) {
       error.code === "P2025"
     ) {
       return notFound();
+    }
+
+    // Serializable transactions may be retried by the caller.
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === "P2034"
+    ) {
+      return NextResponse.json({ error: "CONFLICT_RETRY" }, { status: 409 });
     }
 
     console.error("[admin:delete-user]", error);

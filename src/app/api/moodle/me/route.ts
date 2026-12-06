@@ -9,14 +9,16 @@ export async function GET() {
 
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { id: true, email: true, moodleToken: true, moodleUrl: true },
+    select: { email: true, moodleToken: true, moodleUrl: true },
   });
 
   if (!user) return unauthorized();
 
+  // The raw Moodle token never leaves the server; the client only needs to
+  // know whether a connection exists.
   return NextResponse.json({
     email: user.email,
-    moodleToken: user.moodleToken ?? null,
     moodleUrl: user.moodleUrl ?? null,
+    hasToken: Boolean(user.moodleToken),
   });
 }
