@@ -9,7 +9,9 @@ import { FIRST_YEAR_SUBJECTS } from "@/lib/subjects";
 import { clientIp, rateLimit, tooManyRequests } from "@/lib/rate-limit";
 
 const REGISTER_WINDOW_MS = 10 * 60 * 1000;
-const MAX_REGISTRATIONS_PER_IP = 5;
+// Campus Wi-Fi hides many students behind one address; 20 per 10 minutes still
+// stops scripted floods without blocking a shared connection.
+const MAX_REGISTRATIONS_PER_IP = 20;
 
 export async function POST(request: Request) {
   const ip = clientIp(request);
@@ -30,9 +32,6 @@ export async function POST(request: Request) {
   if (recentRegistrations >= MAX_REGISTRATIONS_PER_IP) {
     return tooManyRequests(REGISTER_WINDOW_MS / 1000);
   }
-  await prisma.loginAttempt
-    .create({ data: { key: registerKey } })
-    .catch(() => undefined);
 
   let payload: unknown;
   try {
@@ -55,6 +54,12 @@ export async function POST(request: Request) {
       { status: 422 },
     );
   }
+
+  // Only a well-formed attempt consumes the budget. Malformed JSON, wrong
+  // shape or a bad password should not lock the shared campus IP out.
+  await prisma.loginAttempt
+    .create({ data: { key: registerKey } })
+    .catch(() => undefined);
 
   const { name, email, password } = parsed.data;
   // Optional campus allowlist: when ALLOWED_EMAIL_DOMAIN is set, only that

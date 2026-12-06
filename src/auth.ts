@@ -14,7 +14,9 @@ import type { NextAuthConfig } from "next-auth";
 
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const MAX_FAILURES_PER_EMAIL = 8;
-const MAX_FAILURES_PER_IP = 30;
+// Students share one campus NAT address, so a tight per-IP cap would lock a
+// whole lecture hall out after a few mistyped passwords.
+const MAX_FAILURES_PER_IP = 100;
 
 /**
  * Comparing a real hash keeps the failure path as slow as the success path

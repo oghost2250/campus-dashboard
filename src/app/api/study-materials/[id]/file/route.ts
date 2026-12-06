@@ -15,9 +15,14 @@ const CHUNK_SIZE = 256 * 1024;
 /**
  * Anything that is not opened in a browser tab is downloaded instead. That
  * keeps an unexpected upload from ever executing on our origin.
+ *
+ * Chromium refuses to render its PDF viewer inside a sandboxed document, so PDF
+ * responses use the same policy without `sandbox`; the file is still served with
+ * nosniff and no script can run inside a PDF document.
  */
-const FILE_CSP =
-  "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox";
+const FILE_CSP_BASE =
+  "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'";
+const FILE_CSP = `${FILE_CSP_BASE}; sandbox`;
 
 function contentDisposition(title: string, mode: "inline" | "attachment") {
   const safe = title.replace(/[^\w.\- ]+/g, "_").trim() || "material";
@@ -80,7 +85,8 @@ export async function GET(request: Request, { params }: RouteContext) {
     "Content-Disposition": contentDisposition(row.title, mode),
     "Accept-Ranges": "bytes",
     "Cache-Control": "private, max-age=3600",
-    "Content-Security-Policy": FILE_CSP,
+    "Content-Security-Policy":
+      trusted && mime === "application/pdf" ? FILE_CSP_BASE : FILE_CSP,
     ETag: etag,
     "X-Content-Type-Options": "nosniff",
   });

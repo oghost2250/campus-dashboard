@@ -19,7 +19,9 @@ const CONTENT_SECURITY_POLICY = [
   "style-src 'self' 'unsafe-inline'",
   "script-src 'self' 'unsafe-inline' https://cdn.onesignal.com",
   "connect-src 'self' https://onesignal.com https://*.onesignal.com",
-  "frame-src 'self' blob: https://onesignal.com",
+  // `data:` because the assignment scanner previews a captured PDF in a
+  // `data:application/pdf` iframe.
+  "frame-src 'self' blob: data: https://onesignal.com",
   "worker-src 'self' blob:",
   "manifest-src 'self'",
 ].join("; ");
@@ -29,8 +31,11 @@ const securityHeaders = [
   { key: "X-Frame-Options", value: "SAMEORIGIN" },
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
   {
+    // Camera/microphone stay available to our own origin: the study hub
+    // scanner and the assignment scanner call getUserMedia. Geolocation is
+    // unused, so it stays off.
     key: "Permissions-Policy",
-    value: "camera=(), microphone=(), geolocation=()",
+    value: "camera=(self), microphone=(self), geolocation=()",
   },
   { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
   { key: "Content-Security-Policy", value: CONTENT_SECURITY_POLICY },

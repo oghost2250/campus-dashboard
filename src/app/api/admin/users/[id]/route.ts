@@ -221,23 +221,42 @@ export async function DELETE(_request: Request, { params }: RouteContext) {
     return forbidden("PROTECTED_ACCOUNT");
   }
 
-  const losesAdmin =
-    hasRole(target.role, "ADMIN") && target.status === "ACTIVE";
-
-  if (losesAdmin && (await otherActiveAdmins(prisma, target.id)) === 0) {
-    return forbidden("LAST_ADMIN");
-  }
-
-  if (
-    target.role === "SUPER_ADMIN" &&
-    target.status === "ACTIVE" &&
-    (await otherActiveSuperAdmins(prisma, target.id)) === 0
-  ) {
-    return forbidden("LAST_SUPER_ADMIN");
-  }
-
   try {
-    await prisma.user.delete({ where: { id } });
+    // Same serializable guard as PATCH: the counts and the delete see one
+    // snapshot, so two admins deleting each other at once cannot remove the
+    // last active admin.
+    const result = await prisma.$transaction(
+      async (tx) => {
+        const current = await tx.user.findUnique({
+          where: { id },
+          select: { role: true, status: true },
+        });
+        if (!current) return { kind: "missing" as const };
+
+        const losesAdminNow =
+          hasRole(current.role, "ADMIN") && current.status === "ACTIVE";
+        if (losesAdminNow && (await otherActiveAdmins(tx, id)) === 0) {
+          return { kind: "lastAdmin" as const };
+        }
+
+        if (
+          current.role === "SUPER_ADMIN" &&
+          current.status === "ACTIVE" &&
+          (await otherActiveSuperAdmins(tx, id)) === 0
+        ) {
+          return { kind: "lastSuper" as const };
+        }
+
+        await tx.user.delete({ where: { id } });
+        return { kind: "ok" as const };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+
+    if (result.kind === "missing") return notFound();
+    if (result.kind === "lastAdmin") return forbidden("LAST_ADMIN");
+    if (result.kind === "lastSuper") return forbidden("LAST_SUPER_ADMIN");
+
     invalidateUserStatus(id);
 
     await recordAudit({
@@ -258,6 +277,14 @@ export async function DELETE(_request: Request, { params }: RouteContext) {
       error.code === "P2025"
     ) {
       return notFound();
+    }
+
+    // Serializable transactions may be retried by the caller.
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === "P2034"
+    ) {
+      return NextResponse.json({ error: "CONFLICT_RETRY" }, { status: 409 });
     }
 
     console.error("[admin:delete-user]", error);

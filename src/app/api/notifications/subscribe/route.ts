@@ -49,3 +49,21 @@ export async function POST(request: Request) {
 
   return NextResponse.json({ subscribed: true, id: subscription.id });
 }
+
+/**
+ * Unsubscribe. Scoped to the caller — an endpoint string alone is not proof of
+ * ownership. Without `?endpoint=` every subscription of this user is removed,
+ * which is what "turn alarms off on this device" expects.
+ */
+export async function DELETE(request: Request) {
+  const userId = await requireUserId();
+  if (!userId) return unauthorized();
+
+  const endpoint = new URL(request.url).searchParams.get("endpoint")?.trim();
+
+  const deleted = await prisma.pushSubscription.deleteMany({
+    where: endpoint ? { endpoint, userId } : { userId },
+  });
+
+  return NextResponse.json({ subscribed: false, removed: deleted.count });
+}

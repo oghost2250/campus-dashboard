@@ -90,6 +90,16 @@ export async function savePersisted(key: string, value: unknown): Promise<boolea
   }
 }
 
+/**
+ * The MIME type a data URL actually declares. `downscaleImage` re-encodes to
+ * JPEG, so the result is often `image/jpeg` even when the source file was PNG
+ * or WebP; uploads must send the real type or the server rejects the mismatch.
+ */
+export function dataUrlMimeType(value: string): string | null {
+  const match = /^data:([^;,]+)[;,]/.exec(value);
+  return match ? match[1].trim().toLowerCase() : null;
+}
+
 function loadImage(source: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const image = new Image();
