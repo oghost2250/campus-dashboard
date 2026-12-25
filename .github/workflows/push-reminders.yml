@@ -5,13 +5,17 @@ on:
     - cron: "*/5 * * * *"
   workflow_dispatch:
 
+# A scheduled run can start hours apart on a busy free repo, so each run keeps
+# ticking every five minutes for about five and a half hours. A newer run
+# cancels the old loop and takes over, so reminders stay close to on time.
 concurrency:
   group: campus-push-reminders
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   send:
     runs-on: ubuntu-latest
+    timeout-minutes: 350
     steps:
       - name: Check reminder secrets
         env:
@@ -20,19 +24,18 @@ jobs:
         run: |
           test -n "$APP_URL" || (echo "CAMPUS_APP_URL is not configured" && exit 1)
           test -n "$CRON_SECRET" || (echo "CRON_SECRET is not configured" && exit 1)
-      - name: Send lecture reminders
+      - name: Send reminders every five minutes
         env:
           APP_URL: ${{ secrets.CAMPUS_APP_URL }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
-        run: >-
-          curl --fail --silent --show-error --max-time 30 --retry 2 --retry-delay 5
-          -H "Authorization: Bearer ${CRON_SECRET}"
-          "${APP_URL%/}/api/cron/lecture-alarms"
-      - name: Send assignment reminders
-        env:
-          APP_URL: ${{ secrets.CAMPUS_APP_URL }}
-          CRON_SECRET: ${{ secrets.CRON_SECRET }}
-        run: >-
-          curl --fail --silent --show-error --max-time 30 --retry 2 --retry-delay 5
-          -H "Authorization: Bearer ${CRON_SECRET}"
-          "${APP_URL%/}/api/cron/assignment-reminders"
+        run: |
+          for i in $(seq 1 66); do
+            echo "tick $i at $(date -u +%H:%M:%S)"
+            curl --fail --silent --show-error --max-time 30 --retry 2 --retry-delay 5 \
+              -H "Authorization: Bearer ${CRON_SECRET}" \
+              "${APP_URL%/}/api/cron/lecture-alarms" || true
+            curl --fail --silent --show-error --max-time 30 --retry 2 --retry-delay 5 \
+              -H "Authorization: Bearer ${CRON_SECRET}" \
+              "${APP_URL%/}/api/cron/assignment-reminders" || true
+            sleep 290
+          done
