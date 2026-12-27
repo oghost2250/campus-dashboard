@@ -471,6 +471,12 @@ model StudyMaterial {
   ownerName String
   createdAt DateTime @default(now())
 
+  /// First-page preview as a small JPEG data URL, rendered in the browser at
+  /// upload time. Already present in the database; restored here so
+  /// `prisma db push` stops trying to drop it.
+  thumbnailData      String?
+  thumbnailUpdatedAt DateTime?
+
   userId String
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
