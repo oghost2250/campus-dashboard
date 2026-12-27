@@ -38,7 +38,7 @@ export function QuickShortcuts() {
             target={isExternal ? "_blank" : undefined}
             rel={isExternal ? "noopener noreferrer" : undefined}
             className={cn(
-              "inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border/60 bg-zinc-900/60 px-3 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:border-primary/30 hover:bg-zinc-800 hover:text-foreground",
+              "inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border/60 bg-card/60 px-3 py-1 text-[11px] font-medium text-muted-foreground backdrop-blur transition-all hover:-translate-y-0.5 hover:border-primary/30 hover:bg-card hover:text-foreground hover:shadow-soft",
             )}
           >
             <Icon className="size-3.5" />

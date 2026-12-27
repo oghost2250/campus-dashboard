@@ -75,7 +75,7 @@ export function SidebarNav({
                       {active && (
                         <motion.span
                           layoutId={`${scope}-nav-active`}
-                          className="absolute inset-0 rounded-lg bg-sidebar-accent ring-1 ring-border/70"
+                          className="absolute inset-0 rounded-lg bg-sidebar-accent ring-1 ring-primary/25 shadow-[0_0_24px_-12px_var(--primary)]"
                           transition={{
                             type: "spring",
                             stiffness: 400,
@@ -83,9 +83,15 @@ export function SidebarNav({
                           }}
                         />
                       )}
+                      {active && (
+                        <span
+                          aria-hidden
+                          className="absolute inset-y-1.5 start-0 w-[2px] rounded-full bg-gradient-to-b from-primary to-chart-3"
+                        />
+                      )}
                       <item.icon
                         className={cn(
-                          "relative size-4 transition-colors",
+                          "relative size-4 transition-transform duration-200 group-hover:scale-110",
                           active
                             ? "text-primary"
                             : "text-muted-foreground/80 group-hover:text-foreground",

@@ -19,6 +19,9 @@ import {
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { CountUp } from "@/components/motion/count-up";
+import { TiltCard } from "@/components/motion/tilt-card";
+import { HeroPanel, type HeroClass } from "@/components/dashboard/hero-panel";
 import { useI18n } from "@/i18n/provider";
 import { daysUntil, formatDate } from "@/lib/format";
 import type { ScheduleCourse } from "@/lib/schedule";
@@ -181,6 +184,26 @@ export function DashboardView({
     },
   ];
 
+  const upcomingClass =
+    todayClasses.find((course) => toMinutes(course.endTime) > nowMinutes) ?? null;
+  const heroClass: HeroClass | null = upcomingClass
+    ? {
+        id: upcomingClass.id,
+        title: upcomingClass.title,
+        code: upcomingClass.code,
+        room: upcomingClass.room ?? null,
+        startTime: upcomingClass.startTime,
+        endTime: upcomingClass.endTime,
+        minutesUntil: Math.max(0, toMinutes(upcomingClass.startTime) - nowMinutes),
+      }
+    : null;
+  const heroMarquee = (todayClasses.length > 0 ? todayClasses : schedule)
+    .slice(0, 8)
+    .map(
+      (course) =>
+        `${formatClock(course.startTime, timeFormat, locale)} · ${course.title}`,
+    );
+
   const countdown = nextDeadline
     ? daysUntil(nextDeadline.dueDate, { timeZone, now: new Date(nowMs) })
     : null;
@@ -197,39 +220,33 @@ export function DashboardView({
 
   return (
     <div className="space-y-6">
-      <motion.header
-        initial={{ opacity: 0, y: -6 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.3 }}
-        className="flex flex-wrap items-end justify-between gap-4"
-      >
-        <div className="space-y-1">
-          <p className="text-xs font-medium uppercase tracking-[0.14em] text-muted-foreground">
-            {headerDate}
-          </p>
-          <h1 className="text-2xl font-semibold tracking-tight sm:text-[1.7rem]">
-            {greetingText}
-            {firstName ? (
-              <>
-                ,{" "}
-                <span className="bg-gradient-to-r from-primary to-chart-3 bg-clip-text text-transparent">
-                  {firstName}
-                </span>
-              </>
-            ) : null}
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            {t.dashboard.subtitle}
-          </p>
-        </div>
-
-        <Button asChild className="h-9 rounded-xl">
-          <Link href="/dashboard/tasks">
-            <Plus className="size-4" />
-            {t.tasks.new}
-          </Link>
-        </Button>
-      </motion.header>
+      <HeroPanel
+        greeting={greetingText}
+        firstName={firstName}
+        dateLabel={headerDate}
+        subtitle={t.dashboard.subtitle}
+        nextClass={heroClass}
+        todayCount={todayClasses.length}
+        stats={stats}
+        marquee={heroMarquee}
+        timeFormat={timeFormat}
+        locale={locale}
+        labels={{
+          nextClass: t.dashboard.nextClass,
+          startsIn: t.dashboard.startsIn,
+          liveNow: t.dashboard.liveNow,
+          minutes: t.dashboard.minutes,
+          noMoreClasses: t.dashboard.noMoreClasses,
+          newTask: t.dashboard.newTask,
+          viewSchedule: t.dashboard.viewSchedule,
+          dueSoon: t.dashboard.dueSoon,
+          completedTasks: t.dashboard.completedTasks,
+          currentGpa: t.dashboard.currentGpa,
+          focusMinutes: t.dashboard.focusMinutes,
+          todayClasses: t.dashboard.todayClasses,
+          classesToday: t.dashboard.classesToday,
+        }}
+      />
 
       {showSetup ? (
         <motion.section
@@ -297,29 +314,40 @@ export function DashboardView({
             variants={rise}
             initial="hidden"
             animate="show"
-            className="rounded-2xl border border-border/70 bg-card/70 p-4 shadow-soft backdrop-blur-sm"
           >
-            <div
-              className={cn(
-                "mb-3 grid size-9 place-items-center rounded-xl bg-gradient-to-br",
-                tile.tint,
-              )}
-            >
-              <tile.icon className="size-[18px]" />
-            </div>
-            <p className="text-2xl font-semibold tabular-nums tracking-tight">
-              {tile.value}
-            </p>
-            <p className="mt-0.5 text-xs text-muted-foreground">{tile.label}</p>
-            {tile.href ? (
-              <Link
-                href={tile.href}
-                className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
-              >
-                {tile.linkLabel}
-                <ArrowRight className="size-3 rtl-flip" />
-              </Link>
-            ) : null}
+            <TiltCard max={8} scale={1.03} className="h-full">
+              <div className="group/tile relative h-full overflow-hidden rounded-2xl border border-border/70 bg-card/70 p-4 shadow-soft backdrop-blur-sm transition-colors hover:border-primary/30">
+                <span
+                  aria-hidden
+                  className="hairline-gradient pointer-events-none absolute inset-x-0 top-0 h-px opacity-0 transition-opacity duration-300 group-hover/tile:opacity-100"
+                />
+                <div
+                  className={cn(
+                    "mb-3 grid size-9 place-items-center rounded-xl bg-gradient-to-br transition-transform duration-300 group-hover/tile:scale-110",
+                    tile.tint,
+                  )}
+                >
+                  <tile.icon className="size-[18px]" />
+                </div>
+                <p className="text-2xl font-semibold tabular-nums tracking-tight">
+                  {typeof tile.value === "number" ? (
+                    <CountUp value={tile.value} />
+                  ) : (
+                    tile.value
+                  )}
+                </p>
+                <p className="mt-0.5 text-xs text-muted-foreground">{tile.label}</p>
+                {tile.href ? (
+                  <Link
+                    href={tile.href}
+                    className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                  >
+                    {tile.linkLabel}
+                    <ArrowRight className="size-3 rtl-flip" />
+                  </Link>
+                ) : null}
+              </div>
+            </TiltCard>
           </motion.div>
         ))}
       </div>
